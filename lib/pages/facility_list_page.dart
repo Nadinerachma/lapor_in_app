@@ -1,36 +1,74 @@
+
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import '../providers/ui_state_provider.dart';
+import '../repositories/lapor_in_repository.dart';
+import '../widgets/state_view.dart';
 
 class FacilityListPage extends StatefulWidget {
   const FacilityListPage({super.key});
 
   @override
-  State<FacilityListPage> createState() => _FacilityListPageState();
+  State<FacilityListPage> createState() =>
+      _FacilityListPageState();
 }
 
 class _FacilityListPageState extends State<FacilityListPage> {
-  final bool _isOffline = false;
-  DateTime? _lastCacheTime = DateTime.now();
+  final UiStateProvider<List<dynamic>> _provider =
+      UiStateProvider<List<dynamic>>();
 
-  final List<Map<String, String>> _facilities = [
-    {'name': 'Ruang Pelayanan', 'location': 'Lantai 1', 'status': 'Tersedia'},
-    {'name': 'Ruang Pengaduan', 'location': 'Lantai 1', 'status': 'Tersedia'},
-    {
-      'name': 'Ruang Administrasi',
-      'location': 'Lantai 2',
-      'status': 'Tersedia',
-    },
-  ];
+  bool _isOffline = false;
+  DateTime? _lastCacheTime;
 
-  Future<void> _refreshFacilities() async {
-    // Sementara menggunakan simulasi refresh.
-    // Nanti diganti dengan pengambilan data dari API.
-    await Future.delayed(const Duration(seconds: 1));
+  @override
+  void initState() {
+    super.initState();
 
-    if (!mounted) return;
-
-    setState(() {
-      _lastCacheTime = DateTime.now();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _loadFacilities(forceRefresh: true);
     });
+  }
+
+  @override
+  void dispose() {
+    _provider.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadFacilities({
+    bool forceRefresh = false,
+  }) async {
+    if (!forceRefresh) {
+      _provider.setLoading();
+    }
+
+    try {
+      final result = await context
+          .read<LaporInRepository>()
+          .getFacilitiesWithCache(
+            forceRefresh: forceRefresh,
+          );
+
+      if (!mounted) return;
+
+      setState(() {
+        _isOffline = result.isFromCache;
+        _lastCacheTime = result.cachedAt;
+      });
+
+      if (result.data.isEmpty) {
+        _provider.setEmpty();
+      } else {
+        _provider.setData(result.data);
+      }
+    } catch (e) {
+      if (!mounted) return;
+
+      _provider.setError(
+        e.toString().replaceFirst('Exception: ', ''),
+      );
+    }
   }
 
   String _formatCacheTime(DateTime? time) {
@@ -45,76 +83,138 @@ class _FacilityListPageState extends State<FacilityListPage> {
     return '$date/$month/$year pukul $hour:$minute';
   }
 
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('Daftar Fasilitas')),
-      body: Column(
-        children: [
-          if (_isOffline)
-            Container(
-              width: double.infinity,
-              color: Colors.orange.shade100,
-              padding: const EdgeInsets.all(12),
-              child: const Row(
-                children: [
-                  Icon(Icons.wifi_off, color: Colors.deepOrange),
-                  SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      'Mode offline - menampilkan data tersimpan',
-                      style: TextStyle(color: Colors.deepOrange),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-
-          Padding(
-            padding: const EdgeInsets.all(16),
-            child: Row(
+  Widget _buildOfflineInfo() {
+    return Column(
+      children: [
+        if (_isOffline)
+          Container(
+            width: double.infinity,
+            color: Colors.orange.shade100,
+            padding: const EdgeInsets.all(12),
+            child: const Row(
               children: [
-                const Icon(Icons.access_time, size: 18),
-                const SizedBox(width: 8),
+                Icon(Icons.wifi_off, color: Colors.deepOrange),
+                SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    'Terakhir disimpan: '
-                    '${_formatCacheTime(_lastCacheTime)}',
-                    style: const TextStyle(fontSize: 12),
+                    'Mode offline - menampilkan data tersimpan',
+                    style: TextStyle(color: Colors.deepOrange),
                   ),
                 ),
               ],
             ),
           ),
-
-          Expanded(
-            child: RefreshIndicator(
-              onRefresh: _refreshFacilities,
-              child: ListView.builder(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                itemCount: _facilities.length,
-                itemBuilder: (context, index) {
-                  final facility = _facilities[index];
-
-                  return Card(
-                    margin: const EdgeInsets.only(bottom: 12),
-                    child: ListTile(
-                      leading: const CircleAvatar(
-                        child: Icon(Icons.business_outlined),
-                      ),
-                      title: Text(facility['name']!),
-                      subtitle: Text(facility['location']!),
-                      trailing: Chip(
-                        label: Text(facility['status']!),
-                        backgroundColor: Colors.green.shade100,
-                      ),
-                    ),
-                  );
-                },
+        Padding(
+          padding: const EdgeInsets.all(16),
+          child: Row(
+            children: [
+              const Icon(Icons.access_time, size: 18),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Terakhir disimpan: '
+                  '${_formatCacheTime(_lastCacheTime)}',
+                  style: const TextStyle(fontSize: 12),
+                ),
               ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildFacilityList(List<dynamic> facilities) {
+    return RefreshIndicator(
+      onRefresh: () => _loadFacilities(forceRefresh: true),
+      child: ListView.builder(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        itemCount: facilities.length,
+        itemBuilder: (context, index) {
+          final facility =
+              facilities[index] as Map<String, dynamic>;
+
+          final name =
+              facility['name']?.toString() ?? '-';
+          final code =
+              facility['code']?.toString() ?? '-';
+          final isVital = facility['is_vital'] == true;
+
+          return Card(
+            margin: const EdgeInsets.only(bottom: 12),
+            child: ListTile(
+              leading: CircleAvatar(
+                child: Icon(
+                  Icons.business_outlined,
+                  color: isVital ? Colors.deepOrange : Colors.blue,
+                ),
+              ),
+              title: Text(
+                name,
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
+              subtitle: Text('Kode fasilitas: $code'),
+              trailing: Chip(
+                label: Text(isVital ? 'Vital' : 'Umum'),
+                backgroundColor: isVital
+                    ? Colors.orange.shade100
+                    : Colors.green.shade100,
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildEmptyState() {
+    return RefreshIndicator(
+      onRefresh: () => _loadFacilities(forceRefresh: true),
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        children: const [
+          SizedBox(
+            height: 250,
+            child: Center(
+              child: Text('Belum ada data tersedia'),
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ChangeNotifierProvider<
+        UiStateProvider<List<dynamic>>>.value(
+      value: _provider,
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('Daftar Fasilitas'),
+          actions: [
+            IconButton(
+              onPressed: () =>
+                  _loadFacilities(forceRefresh: true),
+              icon: const Icon(Icons.refresh),
+              tooltip: 'Muat ulang',
+            ),
+          ],
+        ),
+        body: Column(
+          children: [
+            _buildOfflineInfo(),
+            Expanded(
+              child: StateView<List<dynamic>>(
+                onData: _buildFacilityList,
+                onEmpty: _buildEmptyState,
+                onRetry: () =>
+                    _loadFacilities(forceRefresh: true),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
